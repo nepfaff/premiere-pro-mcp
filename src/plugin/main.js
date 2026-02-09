@@ -18,20 +18,39 @@ const constants = premierepro.Constants;
 
 // ─── Bridge paths ─────────────────────────────────────────────────────────────
 
-let BRIDGE_DIR;
-try {
-  const os = require("os");
-  BRIDGE_DIR = os.homedir() + "/Documents/ppro-mcp-bridge";
-} catch (_e) {
-  // Fallback if os module is unavailable in this UXP build
-  const home =
-    typeof process !== "undefined" && process.env
-      ? process.env.HOME || process.env.USERPROFILE
-      : null;
-  BRIDGE_DIR = home
-    ? home + "/Documents/ppro-mcp-bridge"
-    : "/tmp/ppro-mcp-bridge";
+// UXP's os.homedir() is broken (returns "/Users/" instead of "/Users/<name>").
+// Try multiple approaches to find the real home directory.
+function getHomeDir() {
+  // 1. process.env.HOME
+  try {
+    if (typeof process !== "undefined" && process.env && process.env.HOME && process.env.HOME.length > 7) {
+      return process.env.HOME;
+    }
+  } catch (_) {}
+
+  // 2. os.homedir() — only trust it if it looks valid (more than just "/Users/")
+  try {
+    const os = require("os");
+    const h = os.homedir();
+    if (h && h.length > 7) return h;
+  } catch (_) {}
+
+  // 3. Derive from plugin data folder if available
+  try {
+    const uxp = require("uxp");
+    const dataFolder = uxp.storage.localFileSystem.getDataFolder();
+    // Typically something like /Users/<name>/Library/...
+    const m = String(dataFolder).match(/^(\/Users\/[^/]+)/);
+    if (m) return m[1];
+  } catch (_) {}
+
+  return null;
 }
+
+const homeDir = getHomeDir();
+const BRIDGE_DIR = homeDir
+  ? homeDir + "/Documents/ppro-mcp-bridge"
+  : "/tmp/ppro-mcp-bridge";
 
 const COMMAND_FILE = BRIDGE_DIR + "/ppro_command.json";
 const RESULT_FILE = BRIDGE_DIR + "/ppro_result.json";
@@ -58,11 +77,11 @@ function writeFileAsync(filePath, data) {
 }
 
 function mkdirAsync(dirPath) {
-  return new Promise((resolve, reject) => {
-    fs.mkdir(dirPath, { recursive: true }, (err) => {
-      if (err && err.code !== "EEXIST") reject(err);
-      else resolve();
-    });
+  return new Promise((resolve) => {
+    // UXP's fs.mkdir may not support { recursive: true } and throws
+    // even when the directory already exists. Always resolve — the MCP
+    // server (Node.js side) creates the directory anyway.
+    fs.mkdir(dirPath, {}, (err) => resolve());
   });
 }
 
@@ -107,12 +126,8 @@ let isChecking = false;
 const POLL_MS = 1500;
 
 async function initBridge() {
-  try {
-    await mkdirAsync(BRIDGE_DIR);
-    logToPanel("Bridge directory: " + BRIDGE_DIR);
-  } catch (e) {
-    logToPanel("Bridge init error: " + e);
-  }
+  await mkdirAsync(BRIDGE_DIR);
+  logToPanel("Bridge directory: " + BRIDGE_DIR);
 }
 
 async function checkForCommands() {
@@ -120,13 +135,15 @@ async function checkForCommands() {
   isChecking = true;
 
   try {
-    const exists = await fileExists(COMMAND_FILE);
-    if (!exists) {
+    let content;
+    try {
+      content = await readFileAsync(COMMAND_FILE);
+    } catch (readErr) {
+      // File doesn't exist yet — normal, just skip
       isChecking = false;
       return;
     }
 
-    const content = await readFileAsync(COMMAND_FILE);
     if (!content) {
       isChecking = false;
       return;
@@ -199,6 +216,14 @@ checkBtn.addEventListener("click", () => {
 });
 
 initBridge().then(() => {
+  logToPanel("BRIDGE_DIR = " + BRIDGE_DIR);
+  logToPanel("COMMAND_FILE = " + COMMAND_FILE);
+
+  // Run one immediate check to verify file access
+  readFileAsync(COMMAND_FILE)
+    .then((data) => logToPanel("File read OK: " + data.substring(0, 60) + "..."))
+    .catch((err) => logToPanel("File read test error: " + String(err)));
+
   setInterval(checkForCommands, POLL_MS);
   logToPanel("Polling started (every " + POLL_MS + "ms)");
   statusEl.textContent = "Ready — listening for commands";
