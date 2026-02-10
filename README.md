@@ -18,9 +18,10 @@ LLM / Claude ──MCP──▶ Node.js MCP Server ──file──▶ UXP Plugi
 
 ## Prerequisites
 
+- macOS (Windows untested)
 - Adobe Premiere Pro 2025 (v25.3.0+)
 - Node.js 18+
-- [UXP Developer Tool](https://developer.adobe.com/premiere-pro/uxp/introduction/) (for loading the plugin)
+- [UXP Developer Tool](https://developer.adobe.com/premiere-pro/uxp/introduction/) — install from the Creative Cloud desktop app (search "UXP Developer Tool", it's free)
 
 ## Setup
 
@@ -33,32 +34,51 @@ npm install
 
 ### 2. Load the UXP plugin in Premiere Pro
 
-1. Open the **UXP Developer Tool** (from Creative Cloud, or Premiere Pro > Plugins > Development > UXP Developer Tool)
-2. Click **Add Plugin** and select `src/plugin/manifest.json`
-3. Click **Load** to load the plugin into Premiere Pro
-4. The **MCP Bridge** panel appears and starts polling for commands
+1. Open **Adobe Premiere Pro**
+2. Open the **UXP Developer Tool** (it's a separate app — install it from Creative Cloud if you haven't)
+3. In UXP Developer Tool, click **Add Plugin** and select `src/plugin/manifest.json` from this repo
+4. Click **Load** to load the plugin into Premiere Pro
+5. The **MCP Bridge** panel appears in Premiere Pro and should show "Ready — listening for commands"
+
+> **Important:** The UXP Developer Tool must stay open while using the plugin. Closing it will unload the plugin from Premiere Pro. You also need to re-load the plugin each time you restart Premiere Pro.
 
 ### 3. Configure your MCP client
 
-Add to your Claude Desktop / Claude Code MCP config:
+For **Claude Code**, add to `~/.claude.json` (under the relevant project key or globally):
 
 ```json
 {
   "mcpServers": {
-    "premiere-pro": {
+    "premierepro": {
+      "type": "stdio",
       "command": "node",
-      "args": ["/path/to/premiere-pro-mcp/build/index.js"]
+      "args": ["/absolute/path/to/premiere-pro-mcp/build/index.js"]
     }
   }
 }
 ```
+
+For **Claude Desktop**, add to your Claude Desktop config file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS):
+
+```json
+{
+  "mcpServers": {
+    "premierepro": {
+      "command": "node",
+      "args": ["/absolute/path/to/premiere-pro-mcp/build/index.js"]
+    }
+  }
+}
+```
+
+Then restart Claude Code / Claude Desktop so it picks up the new MCP server.
 
 ## Tools
 
 ### `execute-script`
 
 Execute JavaScript in the Premiere Pro UXP context. Scripts have access to:
-- `app` — the `premierepro` module
+- `app` — the `premierepro` module (`require("premierepro")`)
 - `constants` — `premierepro.Constants`
 
 All Premiere Pro APIs are async — use `await`. Use `return` to send data back.
@@ -97,6 +117,12 @@ Retrieve results from the last script execution (useful if `execute-script` time
 ### `get-help`
 
 Get help text with API examples and a link to the full Premiere Pro UXP API reference.
+
+## Troubleshooting
+
+- **Timed out waiting for Premiere Pro** — Make sure the MCP Bridge panel is visible in Premiere Pro and shows "Ready". Check that the UXP Developer Tool is still open.
+- **Plugin not appearing** — In UXP Developer Tool, make sure the plugin status shows "Loaded". Try clicking Load again.
+- **Bridge directory mismatch** — The plugin logs its bridge directory path on startup. Verify it matches `~/Documents/ppro-mcp-bridge/`. If `os.homedir()` is broken in your UXP build, the plugin falls back to `process.env.HOME`.
 
 ## How it works
 
